@@ -350,7 +350,24 @@ def build_ios_ipa!
     }
   else
     UI.important("MATCH_GIT_URL not set — using Xcode Automatic Signing")
-    gym_options[:xcargs] = "ENABLE_BITCODE=NO -allowProvisioningUpdates"
+    xcargs = ["ENABLE_BITCODE=NO", "-allowProvisioningUpdates"]
+    key_path = (ENV["APP_STORE_CONNECT_API_KEY_PATH"] || ENV["ASC_KEY_PATH"]).to_s.strip
+    key_id = (ENV["APP_STORE_CONNECT_API_KEY_ID"] || ENV["ASC_KEY_ID"]).to_s.strip
+    issuer_id = (ENV["APP_STORE_CONNECT_API_ISSUER_ID"] || ENV["ASC_ISSUER_ID"]).to_s.strip
+    if !key_path.empty? || !key_id.empty? || !issuer_id.empty?
+      if key_id.empty? || issuer_id.empty? || key_path.empty? || !File.exist?(key_path)
+        UI.user_error!(
+          "Incomplete or missing App Store Connect API key for xcodebuild signing. " \
+          "Set APP_STORE_CONNECT_API_KEY_ID, APP_STORE_CONNECT_API_ISSUER_ID, and an existing APP_STORE_CONNECT_API_KEY_PATH."
+        )
+      end
+      xcargs += [
+        "-authenticationKeyPath \"#{key_path}\"",
+        "-authenticationKeyID #{key_id}",
+        "-authenticationKeyIssuerID #{issuer_id}"
+      ]
+    end
+    gym_options[:xcargs] = xcargs.join(" ")
     gym_options[:export_options] = {
       method: "app-store",
       signingStyle: "automatic",
@@ -388,7 +405,7 @@ end
 platform :ios do
   before_all do
     drop_blank_asc_env!
-    setup_ci if ENV["CI"]
+    setup_ci if ENV["CI"] && use_match?
   end
 
   desc "Create/update App Store certs & profiles via match (run once / when expired)"
@@ -406,7 +423,7 @@ platform :ios do
   desc "Build IPA only (no upload)"
   lane :build do
     build_ios_ipa!
-    preflight_store_upload!
+    preflight_store_upload! unless ENV["SKIP_PREFLIGHT"] == "true"
     UI.success("IPA ready at #{IPA_PATH}")
   end
 
